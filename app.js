@@ -209,6 +209,7 @@ function createApp({ dbPath = 'notes.db' } = {}) {
   /**
    * GET /api/notes — list the caller's own notes, newest first.
    *   ?q=    substring search across title and body
+   *   ?tag=  exact tag match
    * Returns { notes }.
    */
   app.get('/api/notes', requireAuth, (req, res) => {
@@ -222,6 +223,11 @@ function createApp({ dbPath = 'notes.db' } = {}) {
       const pattern = `%${escapeLike(req.query.q.trim())}%`;
       where.push("(n.title LIKE ? ESCAPE '\\' OR n.body LIKE ? ESCAPE '\\')");
       params.push(pattern, pattern);
+    }
+    // Exact tag match via the note_tags table.
+    if (typeof req.query.tag === 'string' && req.query.tag.trim() !== '') {
+      where.push('EXISTS (SELECT 1 FROM note_tags t WHERE t.note_id = n.id AND t.tag = ?)');
+      params.push(req.query.tag.trim());
     }
 
     const rows = db

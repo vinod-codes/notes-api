@@ -206,15 +206,31 @@ function createApp({ dbPath = 'notes.db' } = {}) {
     return res.status(201).json(noteView(findOwnNote(noteId, req.user.id)));
   });
 
-  /** GET /api/notes — list the caller's own notes, newest first. */
+  /**
+   * GET /api/notes — list the caller's own notes, newest first.
+   *   ?q=    substring search across title and body
+   * Returns { notes }.
+   */
   app.get('/api/notes', requireAuth, (req, res) => {
+    const where = ['n.user_id = ?'];
+    const params = [req.user.id];
+
+    // Substring search: LIKE with escaped wildcards, case-insensitive for
+    // ASCII in SQLite. (A real full-text index — FTS5 — would be the next
+    // step if the note collection grew large.)
+    if (typeof req.query.q === 'string' && req.query.q.trim() !== '') {
+      const pattern = `%${escapeLike(req.query.q.trim())}%`;
+      where.push("(n.title LIKE ? ESCAPE '\\' OR n.body LIKE ? ESCAPE '\\')");
+      params.push(pattern, pattern);
+    }
+
     const rows = db
       .prepare(
         `SELECT n.id, n.user_id, n.title, n.body, n.created_at, n.updated_at
-         FROM notes n WHERE n.user_id = ?
+         FROM notes n WHERE ${where.join(' AND ')}
          ORDER BY n.id DESC`
       )
-      .all(req.user.id);
+      .all(...params);
     const notes = rows.map((row) => {
       row.tags = db.prepare('SELECT tag FROM note_tags WHERE note_id = ? ORDER BY tag').all(row.id).map((r) => r.tag);
       return noteView(row);

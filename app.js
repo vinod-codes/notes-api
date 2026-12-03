@@ -142,3 +142,29 @@ function createApp({ dbPath = 'notes.db' } = {}) {
   function issueToken(user) {
     return jwt.sign({ userId: user.id, username: user.username }, jwtSecret(), { expiresIn: TOKEN_TTL });
   }
+
+  /** POST /api/auth/register — { username, password } -> 201 { id, username }. */
+  app.post('/api/auth/register', (req, res) => {
+    const { username, password } = req.body ?? {};
+    if (typeof username !== 'string' || username.trim().length < 3 || username.length > 30) {
+      return res.status(400).json({ error: 'Username must be 3-30 characters.' });
+    }
+    if (typeof password !== 'string' || password.length < 6) {
+      return res.status(400).json({ error: 'Password must be at least 6 characters.' });
+    }
+    const cleanName = username.trim();
+    // bcryptjs hashes the password with a random salt; the plain password
+    // is never stored. `hashSync` with 10 rounds is the standard default.
+    const hash = bcrypt.hashSync(password, BCRYPT_ROUNDS);
+    try {
+      const result = db
+        .prepare('INSERT INTO users (username, password_hash) VALUES (?, ?)')
+        .run(cleanName, hash);
+      return res.status(201).json({ id: Number(result.lastInsertRowid), username: cleanName });
+    } catch (err) {
+      if (err.code === 'ERR_SQLITE_ERROR' && String(err.message).includes('UNIQUE')) {
+        return res.status(409).json({ error: `Username "${cleanName}" is already taken.` });
+      }
+      throw err;
+    }
+  });

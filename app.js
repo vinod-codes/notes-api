@@ -183,3 +183,25 @@ function createApp({ dbPath = 'notes.db' } = {}) {
     }
     return res.json({ token: issueToken(user) });
   });
+
+  // --- Notes (all require auth) ------------------------------------------
+
+  /** POST /api/notes — create a note. 201 with the created note. */
+  app.post('/api/notes', requireAuth, (req, res) => {
+    const { title, body = '', tags = [] } = req.body ?? {};
+    if (typeof title !== 'string' || title.trim().length === 0 || title.length > MAX_TITLE_LENGTH) {
+      return res.status(400).json({ error: 'Title is required, max 200 characters.' });
+    }
+    if (typeof body !== 'string') {
+      return res.status(400).json({ error: 'Body must be a string (markdown).' });
+    }
+    if (!validTags(tags)) {
+      return res.status(400).json({ error: 'Tags must be an array of up to 20 non-empty strings, max 30 characters each.' });
+    }
+    const result = db
+      .prepare('INSERT INTO notes (user_id, title, body) VALUES (?, ?, ?)')
+      .run(req.user.id, title.trim(), body);
+    const noteId = Number(result.lastInsertRowid);
+    setTags(noteId, tags);
+    return res.status(201).json(noteView(findOwnNote(noteId, req.user.id)));
+  });

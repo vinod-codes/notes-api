@@ -88,3 +88,16 @@ function createApp({ dbPath = 'notes.db' } = {}) {
   app.use(express.json());
 
   // --- Helpers -----------------------------------------------------------
+
+  /** Load one note (with its tags) only if it belongs to `userId`. */
+  function findOwnNote(noteId, userId) {
+    const note = db
+      .prepare('SELECT id, user_id, title, body, created_at, updated_at FROM notes WHERE id = ? AND user_id = ?')
+      .get(noteId, userId);
+    if (!note) return null;
+    note.tags = db
+      .prepare('SELECT tag FROM note_tags WHERE note_id = ? ORDER BY tag')
+      .all(note.id)
+      .map((row) => row.tag);
+    return note;
+  }

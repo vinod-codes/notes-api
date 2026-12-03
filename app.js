@@ -118,3 +118,23 @@ function createApp({ dbPath = 'notes.db' } = {}) {
     createdAt: note.created_at,
     updatedAt: note.updated_at,
   });
+
+  // --- Auth --------------------------------------------------------------
+
+  /**
+   * Auth middleware for every /api/notes route. Expects
+   * `Authorization: Bearer <token>`. Missing, malformed or expired token
+   * -> 401. On success `req.user = { id, username }`.
+   */
+  function requireAuth(req, res, next) {
+    const header = req.get('authorization') || '';
+    const token = header.startsWith('Bearer ') ? header.slice(7) : null;
+    if (!token) return res.status(401).json({ error: 'Missing Authorization header. Send "Bearer <token>".' });
+    try {
+      const payload = jwt.verify(token, jwtSecret());
+      req.user = { id: payload.userId, username: payload.username };
+      next();
+    } catch {
+      return res.status(401).json({ error: 'Invalid or expired token.' });
+    }
+  }

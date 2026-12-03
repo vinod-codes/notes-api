@@ -205,3 +205,19 @@ function createApp({ dbPath = 'notes.db' } = {}) {
     setTags(noteId, tags);
     return res.status(201).json(noteView(findOwnNote(noteId, req.user.id)));
   });
+
+  /** GET /api/notes — list the caller's own notes, newest first. */
+  app.get('/api/notes', requireAuth, (req, res) => {
+    const rows = db
+      .prepare(
+        `SELECT n.id, n.user_id, n.title, n.body, n.created_at, n.updated_at
+         FROM notes n WHERE n.user_id = ?
+         ORDER BY n.id DESC`
+      )
+      .all(req.user.id);
+    const notes = rows.map((row) => {
+      row.tags = db.prepare('SELECT tag FROM note_tags WHERE note_id = ? ORDER BY tag').all(row.id).map((r) => r.tag);
+      return noteView(row);
+    });
+    res.json({ notes });
+  });

@@ -101,3 +101,20 @@ function createApp({ dbPath = 'notes.db' } = {}) {
       .map((row) => row.tag);
     return note;
   }
+
+  /** Replace a note's tags. Caller wraps this in a transaction if needed. */
+  function setTags(noteId, tags) {
+    db.prepare('DELETE FROM note_tags WHERE note_id = ?').run(noteId);
+    const insert = db.prepare('INSERT INTO note_tags (note_id, tag) VALUES (?, ?)');
+    for (const tag of [...new Set(tags.map((t) => t.trim()))]) insert.run(noteId, tag);
+  }
+
+  /** Shape of a note as returned by the API. */
+  const noteView = (note) => ({
+    id: note.id,
+    title: note.title,
+    body: note.body,
+    tags: note.tags,
+    createdAt: note.created_at,
+    updatedAt: note.updated_at,
+  });

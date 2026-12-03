@@ -251,3 +251,10 @@ function createApp({ dbPath = 'notes.db' } = {}) {
     });
     res.json({ notes, page, limit, total, totalPages: Math.max(1, Math.ceil(total / limit)) });
   });
+
+  /** GET /api/notes/:id — one note. 404 if missing or owned by someone else. */
+  app.get('/api/notes/:id', requireAuth, (req, res) => {
+    const note = findOwnNote(req.params.id, req.user.id);
+    if (!note) return res.status(404).json({ error: `No note found with id ${req.params.id}.` });
+    return res.json(noteView(note));
+  });

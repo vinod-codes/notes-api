@@ -138,3 +138,7 @@ function createApp({ dbPath = 'notes.db' } = {}) {
       return res.status(401).json({ error: 'Invalid or expired token.' });
     }
   }
+
+  function issueToken(user) {
+    return jwt.sign({ userId: user.id, username: user.username }, jwtSecret(), { expiresIn: TOKEN_TTL });
+  }

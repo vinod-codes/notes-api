@@ -210,9 +210,14 @@ function createApp({ dbPath = 'notes.db' } = {}) {
    * GET /api/notes — list the caller's own notes, newest first.
    *   ?q=    substring search across title and body
    *   ?tag=  exact tag match
-   * Returns { notes }.
+   *   ?page= & ?limit=  pagination (limit capped at 50)
+   * Returns { notes, page, limit, total, totalPages }.
    */
   app.get('/api/notes', requireAuth, (req, res) => {
+    const page = Math.max(1, Number.parseInt(req.query.page, 10) || 1);
+    const limit = Math.min(MAX_LIMIT, Math.max(1, Number.parseInt(req.query.limit, 10) || 10));
+    const offset = (page - 1) * limit;
+
     const where = ['n.user_id = ?'];
     const params = [req.user.id];
 
@@ -230,16 +235,19 @@ function createApp({ dbPath = 'notes.db' } = {}) {
       params.push(req.query.tag.trim());
     }
 
+    const total = db
+      .prepare(`SELECT COUNT(*) AS n FROM notes n WHERE ${where.join(' AND ')}`)
+      .get(...params).n;
     const rows = db
       .prepare(
         `SELECT n.id, n.user_id, n.title, n.body, n.created_at, n.updated_at
          FROM notes n WHERE ${where.join(' AND ')}
-         ORDER BY n.id DESC`
+         ORDER BY n.id DESC LIMIT ? OFFSET ?`
       )
-      .all(...params);
+      .all(...params, limit, offset);
     const notes = rows.map((row) => {
       row.tags = db.prepare('SELECT tag FROM note_tags WHERE note_id = ? ORDER BY tag').all(row.id).map((r) => r.tag);
       return noteView(row);
     });
-    res.json({ notes });
+    res.json({ notes, page, limit, total, totalPages: Math.max(1, Math.ceil(total / limit)) });
   });

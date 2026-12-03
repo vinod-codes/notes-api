@@ -80,3 +80,11 @@ function validTags(tags) {
     tags.every((t) => typeof t === 'string' && t.trim().length > 0 && t.length <= MAX_TAG_LENGTH)
   );
 }
+
+function createApp({ dbPath = 'notes.db' } = {}) {
+  const db = createDatabase(dbPath);
+  const app = express();
+
+  app.use(express.json());
+
+  // --- Helpers -----------------------------------------------------------

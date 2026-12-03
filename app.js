@@ -66,3 +66,17 @@ function createDatabase(dbPath) {
   `);
   return db;
 }
+
+/** Escape %, _ and \ so a search string cannot act as a LIKE wildcard. */
+function escapeLike(value) {
+  return value.replace(/\\/g, '\\\\').replace(/%/g, '\\%').replace(/_/g, '\\_');
+}
+
+/** Validate the tags field: an array of short non-empty strings. */
+function validTags(tags) {
+  return (
+    Array.isArray(tags) &&
+    tags.length <= MAX_TAGS &&
+    tags.every((t) => typeof t === 'string' && t.trim().length > 0 && t.length <= MAX_TAG_LENGTH)
+  );
+}

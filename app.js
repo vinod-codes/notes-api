@@ -168,3 +168,18 @@ function createApp({ dbPath = 'notes.db' } = {}) {
       throw err;
     }
   });
+
+  /** POST /api/auth/login — { username, password } -> 200 { token }. */
+  app.post('/api/auth/login', (req, res) => {
+    const { username, password } = req.body ?? {};
+    if (typeof username !== 'string' || typeof password !== 'string') {
+      return res.status(400).json({ error: 'Username and password are required.' });
+    }
+    const user = db.prepare('SELECT id, username, password_hash FROM users WHERE username = ?').get(username.trim());
+    // Same generic message for "no such user" and "wrong password", so an
+    // attacker cannot probe which usernames exist.
+    if (!user || !bcrypt.compareSync(password, user.password_hash)) {
+      return res.status(401).json({ error: 'Invalid username or password.' });
+    }
+    return res.json({ token: issueToken(user) });
+  });

@@ -249,3 +249,36 @@ test('validation errors return 400', async () => {
   const missing = await req('/api/notes/99999', { method: 'PUT', token, body: { title: 'x' } });
   assert.equal(missing.status, 404);
 });
+
+test('login is throttled after 10 failed attempts', async () => {
+  await req('/api/auth/register', { method: 'POST', body: { username: 'henry', password: 'secret123' } });
+
+  // 10 wrong passwords -> plain 401 each time.
+  for (let i = 0; i < 10; i++) {
+    const res = await req('/api/auth/login', { method: 'POST', body: { username: 'henry', password: 'wrongpass' } });
+    assert.equal(res.status, 401, `failed attempt ${i + 1} should be 401`);
+  }
+  // The 11th attempt is refused with 429 — even with the right password.
+  const blocked = await req('/api/auth/login', { method: 'POST', body: { username: 'henry', password: 'secret123' } });
+  assert.equal(blocked.status, 429);
+
+  // A different username from the same IP is not affected.
+  const other = await req('/api/auth/login', { method: 'POST', body: { username: 'nobody', password: 'secret123' } });
+  assert.equal(other.status, 401);
+});
+
+test('server refuses to start without JWT_SECRET outside development', () => {
+  const { spawnSync } = require('node:child_process');
+  const path = require('node:path');
+  const env = { ...process.env };
+  delete env.JWT_SECRET;
+  delete env.NODE_ENV;
+  const result = spawnSync(
+    process.execPath,
+    ['-e', "require('./app').createApp({ dbPath: ':memory:' }); console.log('started');"],
+    { cwd: path.join(__dirname, '..'), env, encoding: 'utf8', timeout: 15000 }
+  );
+  assert.notEqual(result.status, 0, 'process must exit non-zero without JWT_SECRET');
+  assert.match(result.stderr, /JWT_SECRET/, 'error message names the missing variable');
+  assert.doesNotMatch(result.stdout, /started/);
+});

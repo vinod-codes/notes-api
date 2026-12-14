@@ -1,0 +1,251 @@
+'use strict';
+/**
+ * Tests for the Notes API — run with `npm test` (node --test).
+ *
+ * A fresh app with an in-memory SQLite database listens on a random port.
+ * JWT_SECRET is set here before the app is required, so tokens are signed
+ * with a known test-only secret.
+ */
+process.env.JWT_SECRET = 'test-only-secret';
+
+const { test, before, after } = require('node:test');
+const assert = require('node:assert/strict');
+const { createApp } = require('../app');
+
+let server;
+let baseUrl;
+
+before(async () => {
+  const { app, db } = createApp({ dbPath: ':memory:' });
+  globalThis.__db = db;
+  await new Promise((resolve) => {
+    server = app.listen(0, () => {
+      baseUrl = `http://127.0.0.1:${server.address().port}`;
+      resolve();
+    });
+  });
+});
+
+after(async () => {
+  await new Promise((resolve) => server.close(resolve));
+  globalThis.__db.close();
+});
+
+async function req(path, { method = 'GET', token, body } = {}) {
+  const headers = {};
+  if (token) headers.Authorization = `Bearer ${token}`;
+  if (body !== undefined) headers['Content-Type'] = 'application/json';
+  const res = await fetch(`${baseUrl}${path}`, {
+    method,
+    headers,
+    body: body !== undefined ? JSON.stringify(body) : undefined,
+  });
+  const text = await res.text();
+  let parsed = null;
+  try {
+    parsed = JSON.parse(text);
+  } catch {
+    parsed = null; // e.g. the empty 204 response
+  }
+  return { status: res.status, body: parsed };
+}
+
+/** Register a user and return their login token. */
+async function makeUser(username) {
+  const reg = await req('/api/auth/register', {
+    method: 'POST',
+    body: { username, password: 'secret123' },
+  });
+  assert.equal(reg.status, 201, `register ${username} should succeed`);
+  const login = await req('/api/auth/login', {
+    method: 'POST',
+    body: { username, password: 'secret123' },
+  });
+  assert.equal(login.status, 200);
+  assert.ok(login.body.token, 'login returns a token');
+  return login.body.token;
+}
+
+test('register + login flow', async () => {
+  const reg = await req('/api/auth/register', {
+    method: 'POST',
+    body: { username: 'alice', password: 'secret123' },
+  });
+  assert.equal(reg.status, 201);
+  assert.equal(reg.body.username, 'alice');
+  assert.equal(typeof reg.body.id, 'number');
+
+  // Duplicate username -> 409.
+  const dup = await req('/api/auth/register', {
+    method: 'POST',
+    body: { username: 'alice', password: 'secret123' },
+  });
+  assert.equal(dup.status, 409);
+
+  // Short password -> 400.
+  const short = await req('/api/auth/register', {
+    method: 'POST',
+    body: { username: 'bob', password: '123' },
+  });
+  assert.equal(short.status, 400);
+
+  // Correct login works; wrong password -> 401.
+  const ok = await req('/api/auth/login', { method: 'POST', body: { username: 'alice', password: 'secret123' } });
+  assert.equal(ok.status, 200);
+  assert.equal(typeof ok.body.token, 'string');
+
+  const bad = await req('/api/auth/login', { method: 'POST', body: { username: 'alice', password: 'wrongpass' } });
+  assert.equal(bad.status, 401);
+
+  // Unknown user -> same generic 401 (no username probing).
+  const ghost = await req('/api/auth/login', { method: 'POST', body: { username: 'nobody', password: 'secret123' } });
+  assert.equal(ghost.status, 401);
+});
+
+test('unauthenticated request to /api/notes returns 401', async () => {
+  const noHeader = await req('/api/notes');
+  assert.equal(noHeader.status, 401);
+
+  const badToken = await req('/api/notes', { token: 'this.is.not.a.valid.token' });
+  assert.equal(badToken.status, 401);
+
+  const postNoAuth = await req('/api/notes', {
+    method: 'POST',
+    body: { title: 'x', body: 'y' },
+  });
+  assert.equal(postNoAuth.status, 401);
+});
+
+test('full CRUD happy path', async () => {
+  const token = await makeUser('carol');
+
+  // Create.
+  const created = await req('/api/notes', {
+    method: 'POST',
+    token,
+    body: { title: 'My first note', body: '# Hello\nSome *markdown*.', tags: ['personal', 'draft'] },
+  });
+  assert.equal(created.status, 201);
+  assert.equal(created.body.title, 'My first note');
+  assert.equal(created.body.body, '# Hello\nSome *markdown*.');
+  assert.deepEqual(created.body.tags, ['draft', 'personal']); // tags come back sorted
+  const id = created.body.id;
+
+  // Read back.
+  const read = await req(`/api/notes/${id}`, { token });
+  assert.equal(read.status, 200);
+  assert.equal(read.body.title, 'My first note');
+
+  // List contains it.
+  const list = await req('/api/notes', { token });
+  assert.equal(list.status, 200);
+  assert.equal(list.body.total, 1);
+  assert.equal(list.body.notes[0].id, id);
+
+  // Update title and tags.
+  const updated = await req(`/api/notes/${id}`, {
+    method: 'PUT',
+    token,
+    body: { title: 'Renamed note', tags: ['personal', 'published'] },
+  });
+  assert.equal(updated.status, 200);
+  assert.equal(updated.body.title, 'Renamed note');
+  assert.deepEqual(updated.body.tags, ['personal', 'published']);
+
+  // Delete.
+  const deleted = await req(`/api/notes/${id}`, { method: 'DELETE', token });
+  assert.equal(deleted.status, 204);
+
+  // Gone afterwards.
+  const gone = await req(`/api/notes/${id}`, { token });
+  assert.equal(gone.status, 404);
+});
+
+test('cross-user access returns 404 (no existence leak)', async () => {
+  const dave = await makeUser('dave');
+  const erin = await makeUser('erin');
+
+  const created = await req('/api/notes', {
+    method: 'POST',
+    token: dave,
+    body: { title: 'Daves secret', body: 'private' },
+  });
+  assert.equal(created.status, 201);
+  const id = created.body.id;
+
+  // Erin's list must not contain Dave's note at all.
+  const erinList = await req('/api/notes', { token: erin });
+  assert.equal(erinList.body.notes.find((n) => n.id === id), undefined);
+
+  // Read / update / delete of someone else's note all look like "not found".
+  assert.equal((await req(`/api/notes/${id}`, { token: erin })).status, 404);
+  assert.equal((await req(`/api/notes/${id}`, { method: 'PUT', token: erin, body: { title: 'hijack' } })).status, 404);
+  assert.equal((await req(`/api/notes/${id}`, { method: 'DELETE', token: erin })).status, 404);
+
+  // Dave's note is untouched.
+  const stillThere = await req(`/api/notes/${id}`, { token: dave });
+  assert.equal(stillThere.status, 200);
+  assert.equal(stillThere.body.title, 'Daves secret');
+});
+
+test('search and pagination work', async () => {
+  const token = await makeUser('frank');
+  const fixtures = [
+    { title: 'Node.js basics', body: 'Event loop and streams', tags: ['node'] },
+    { title: 'Express routing', body: 'How routers work', tags: ['node', 'web'] },
+    { title: 'SQLite notes', body: 'Storing data locally', tags: ['db'] },
+    { title: 'Docker intro', body: 'Containers and images', tags: ['devops'] },
+    { title: 'Kubernetes pods', body: 'Pods and services', tags: ['devops'] },
+  ];
+  for (const note of fixtures) {
+    const res = await req('/api/notes', { method: 'POST', token, body: note });
+    assert.equal(res.status, 201);
+  }
+
+  // ?q= matches title and body.
+  const byTitle = await req('/api/notes?q=express', { token });
+  assert.equal(byTitle.body.total, 1);
+  assert.equal(byTitle.body.notes[0].title, 'Express routing');
+
+  const byBody = await req('/api/notes?q=containers', { token });
+  assert.equal(byBody.body.total, 1);
+  assert.equal(byBody.body.notes[0].title, 'Docker intro');
+
+  // ?tag= is an exact tag match.
+  const byTag = await req('/api/notes?tag=devops', { token });
+  assert.equal(byTag.body.total, 2);
+
+  // Combined q + tag narrows further.
+  const combined = await req('/api/notes?q=pods&tag=devops', { token });
+  assert.equal(combined.body.total, 1);
+  assert.equal(combined.body.notes[0].title, 'Kubernetes pods');
+
+  // Pagination: 5 notes, limit 2 -> 3 pages, newest first.
+  const page1 = await req('/api/notes?limit=2&page=1', { token });
+  assert.equal(page1.body.total, 5);
+  assert.equal(page1.body.totalPages, 3);
+  assert.equal(page1.body.notes.length, 2);
+  assert.equal(page1.body.notes[0].title, 'Kubernetes pods'); // newest first
+
+  const page3 = await req('/api/notes?limit=2&page=3', { token });
+  assert.equal(page3.body.notes.length, 1);
+  assert.equal(page3.body.notes[0].title, 'Node.js basics'); // oldest last
+});
+
+test('validation errors return 400', async () => {
+  const token = await makeUser('grace');
+
+  const noTitle = await req('/api/notes', { method: 'POST', token, body: { body: 'no title' } });
+  assert.equal(noTitle.status, 400);
+
+  const badTags = await req('/api/notes', {
+    method: 'POST',
+    token,
+    body: { title: 't', tags: 'not-an-array' },
+  });
+  assert.equal(badTags.status, 400);
+
+  // Updating a note that does not exist -> 404, not 400.
+  const missing = await req('/api/notes/99999', { method: 'PUT', token, body: { title: 'x' } });
+  assert.equal(missing.status, 404);
+});

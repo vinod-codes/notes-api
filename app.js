@@ -26,13 +26,45 @@ const { DatabaseSync } = require('node:sqlite');
 const bcrypt = require('bcryptjs');
 const jwt = require('jsonwebtoken');
 
-// Read lazily (per request) so tests can set JWT_SECRET before requiring
-// this module, and so a server started with an env var picks it up.
+// Fail closed: without JWT_SECRET the server refuses to start, because a
+// built-in default secret is printed in this public repo and anyone could
+// forge tokens with it. The only exception is an explicitly local run
+// (NODE_ENV=development or test), which gets a loud warning and a
+// dev-only secret that must never protect real user data.
+const DEV_ONLY_SECRET = 'dev-only-secret-change-me';
+let warnedAboutDevSecret = false;
+
 function jwtSecret() {
-  return process.env.JWT_SECRET || 'dev-only-secret-change-me';
+  const secret = process.env.JWT_SECRET;
+  if (secret) return secret;
+  if (process.env.NODE_ENV === 'development' || process.env.NODE_ENV === 'test') {
+    if (!warnedAboutDevSecret) {
+      warnedAboutDevSecret = true;
+      console.warn(
+        'WARNING: JWT_SECRET is not set — using the dev-only default secret. ' +
+          'Tokens signed with it can be forged by anyone who has read this code. ' +
+          'Set JWT_SECRET to a long random value before using real data.'
+      );
+    }
+    return DEV_ONLY_SECRET;
+  }
+  console.error(
+    'FATAL: JWT_SECRET environment variable is not set. Refusing to start ' +
+      'with a forgeable default secret. Set JWT_SECRET to a long random ' +
+      'value, or set NODE_ENV=development for a local-only run.'
+  );
+  process.exit(1);
 }
 
 const BCRYPT_ROUNDS = 10;
+// Compared against when the username does not exist, so login takes the
+// same bcrypt time either way and cannot be used to probe which
+// usernames are registered (a timing oracle).
+const DUMMY_HASH = bcrypt.hashSync('not-a-real-password', BCRYPT_ROUNDS);
+// Login throttling: at most this many failed attempts per IP + username
+// inside the window; further attempts get 429 until the window passes.
+const LOGIN_MAX_FAILURES = 10;
+const LOGIN_WINDOW_MS = 15 * 60 * 1000;
 const TOKEN_TTL = '7d';
 const MAX_TITLE_LENGTH = 200;
 const MAX_TAGS = 20;
@@ -82,6 +114,9 @@ function validTags(tags) {
 }
 
 function createApp({ dbPath = 'notes.db' } = {}) {
+  // Resolve the JWT secret now so a missing secret fails at startup,
+  // before the server accepts any request (see jwtSecret above).
+  const secret = jwtSecret();
   const db = createDatabase(dbPath);
   const app = express();
 
@@ -121,6 +156,44 @@ function createApp({ dbPath = 'notes.db' } = {}) {
 
   // --- Auth --------------------------------------------------------------
 
+  // Failed-login counters, keyed by `${ip}|${username}`. In memory only:
+  // restarting the server resets them, which is fine for a single-process
+  // demo API (a shared store would be the next step for multiple servers).
+  const loginFailures = new Map(); // key -> { count, windowStart }
+
+  function loginKey(req, username) {
+    return `${req.ip || 'unknown'}|${username}`;
+  }
+
+  /** Seconds until `key` may try again, or 0 if it is not throttled. */
+  function loginRetryAfter(key) {
+    const entry = loginFailures.get(key);
+    if (!entry) return 0;
+    const elapsed = Date.now() - entry.windowStart;
+    if (elapsed >= LOGIN_WINDOW_MS) {
+      loginFailures.delete(key); // window passed; forget the old failures
+      return 0;
+    }
+    if (entry.count < LOGIN_MAX_FAILURES) return 0;
+    return Math.ceil((LOGIN_WINDOW_MS - elapsed) / 1000);
+  }
+
+  function recordLoginFailure(key) {
+    // Opportunistic cleanup so the map cannot grow without bound.
+    if (loginFailures.size > 1000) {
+      const now = Date.now();
+      for (const [k, e] of loginFailures) {
+        if (now - e.windowStart >= LOGIN_WINDOW_MS) loginFailures.delete(k);
+      }
+    }
+    const entry = loginFailures.get(key);
+    if (!entry || Date.now() - entry.windowStart >= LOGIN_WINDOW_MS) {
+      loginFailures.set(key, { count: 1, windowStart: Date.now() });
+    } else {
+      entry.count += 1;
+    }
+  }
+
   /**
    * Auth middleware for every /api/notes route. Expects
    * `Authorization: Bearer <token>`. Missing, malformed or expired token
@@ -131,7 +204,7 @@ function createApp({ dbPath = 'notes.db' } = {}) {
     const token = header.startsWith('Bearer ') ? header.slice(7) : null;
     if (!token) return res.status(401).json({ error: 'Missing Authorization header. Send "Bearer <token>".' });
     try {
-      const payload = jwt.verify(token, jwtSecret());
+      const payload = jwt.verify(token, secret);
       req.user = { id: payload.userId, username: payload.username };
       next();
     } catch {
@@ -140,7 +213,7 @@ function createApp({ dbPath = 'notes.db' } = {}) {
   }
 
   function issueToken(user) {
-    return jwt.sign({ userId: user.id, username: user.username }, jwtSecret(), { expiresIn: TOKEN_TTL });
+    return jwt.sign({ userId: user.id, username: user.username }, secret, { expiresIn: TOKEN_TTL });
   }
 
   /** POST /api/auth/register — { username, password } -> 201 { id, username }. */
@@ -152,7 +225,9 @@ function createApp({ dbPath = 'notes.db' } = {}) {
     if (typeof password !== 'string' || password.length < 6) {
       return res.status(400).json({ error: 'Password must be at least 6 characters.' });
     }
-    const cleanName = username.trim();
+    // Usernames are case-insensitive: store and look them up lowercased,
+    // so "Alice" and "alice" are the same account.
+    const cleanName = username.trim().toLowerCase();
     // bcryptjs hashes the password with a random salt; the plain password
     // is never stored. `hashSync` with 10 rounds is the standard default.
     const hash = bcrypt.hashSync(password, BCRYPT_ROUNDS);
@@ -175,12 +250,24 @@ function createApp({ dbPath = 'notes.db' } = {}) {
     if (typeof username !== 'string' || typeof password !== 'string') {
       return res.status(400).json({ error: 'Username and password are required.' });
     }
-    const user = db.prepare('SELECT id, username, password_hash FROM users WHERE username = ?').get(username.trim());
-    // Same generic message for "no such user" and "wrong password", so an
-    // attacker cannot probe which usernames exist.
-    if (!user || !bcrypt.compareSync(password, user.password_hash)) {
+    const cleanName = username.trim().toLowerCase();
+    const key = loginKey(req, cleanName);
+    const retryAfter = loginRetryAfter(key);
+    if (retryAfter > 0) {
+      res.set('Retry-After', String(retryAfter));
+      return res.status(429).json({ error: 'Too many failed login attempts. Please try again later.' });
+    }
+    const user = db.prepare('SELECT id, username, password_hash FROM users WHERE username = ?').get(cleanName);
+    // Always run one bcrypt comparison — against the real hash when the
+    // user exists, against DUMMY_HASH when not — so both cases take the
+    // same time and return the same generic message. Neither the reply
+    // nor its timing reveals whether the username is registered.
+    const passwordOk = bcrypt.compareSync(password, user ? user.password_hash : DUMMY_HASH);
+    if (!user || !passwordOk) {
+      recordLoginFailure(key);
       return res.status(401).json({ error: 'Invalid username or password.' });
     }
+    loginFailures.delete(key); // a successful login clears the counter
     return res.json({ token: issueToken(user) });
   });
 
@@ -258,3 +345,58 @@ function createApp({ dbPath = 'notes.db' } = {}) {
     if (!note) return res.status(404).json({ error: `No note found with id ${req.params.id}.` });
     return res.json(noteView(note));
   });
+
+  /**
+   * PUT /api/notes/:id — update title/body/tags (any subset). 404 if the
+   * note is not the caller's. `updated_at` is refreshed on every edit.
+   */
+  app.put('/api/notes/:id', requireAuth, (req, res) => {
+    const note = findOwnNote(req.params.id, req.user.id);
+    if (!note) return res.status(404).json({ error: `No note found with id ${req.params.id}.` });
+
+    const { title, body, tags } = req.body ?? {};
+    if (title !== undefined && (typeof title !== 'string' || title.trim().length === 0 || title.length > MAX_TITLE_LENGTH)) {
+      return res.status(400).json({ error: 'Title must be a non-empty string, max 200 characters.' });
+    }
+    if (body !== undefined && typeof body !== 'string') {
+      return res.status(400).json({ error: 'Body must be a string (markdown).' });
+    }
+    if (tags !== undefined && !validTags(tags)) {
+      return res.status(400).json({ error: 'Tags must be an array of up to 20 non-empty strings, max 30 characters each.' });
+    }
+
+    db.prepare(
+      `UPDATE notes SET
+         title = COALESCE(?, title),
+         body = COALESCE(?, body),
+         updated_at = datetime('now')
+       WHERE id = ?`
+    ).run(title !== undefined ? title.trim() : null, body !== undefined ? body : null, note.id);
+    if (tags !== undefined) setTags(note.id, tags);
+    return res.json(noteView(findOwnNote(note.id, req.user.id)));
+  });
+
+  /** DELETE /api/notes/:id — 204 on success, 404 if not the caller's note. */
+  app.delete('/api/notes/:id', requireAuth, (req, res) => {
+    const note = findOwnNote(req.params.id, req.user.id);
+    if (!note) return res.status(404).json({ error: `No note found with id ${req.params.id}.` });
+    db.prepare('DELETE FROM note_tags WHERE note_id = ?').run(note.id);
+    db.prepare('DELETE FROM notes WHERE id = ?').run(note.id);
+    return res.status(204).send();
+  });
+
+  // --- Error handling ----------------------------------------------------
+  // express.json() rejects malformed JSON; answer with a clean 400.
+  // eslint-disable-next-line no-unused-vars
+  app.use((err, req, res, next) => {
+    if (err.type === 'entity.parse.failed') {
+      return res.status(400).json({ error: 'Invalid JSON in request body.' });
+    }
+    console.error(err);
+    return res.status(500).json({ error: 'Internal server error.' });
+  });
+
+  return { app, db };
+}
+
+module.exports = { createApp };

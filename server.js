@@ -3,8 +3,10 @@
  * Entry point: starts the Notes API on PORT (default 3000).
  * The database file `notes.db` is created next to this file on first run.
  *
- * Set JWT_SECRET in the environment for production. The built-in default
- * is for local development only — never use it with real user data.
+ * JWT_SECRET must be set in the environment: without it the server
+ * refuses to start (a built-in default would let anyone forge tokens).
+ * Only an explicit NODE_ENV=development or test run falls back to a
+ * dev-only secret, with a loud warning — never use that with real data.
  */
 const { createApp } = require('./app');
 
@@ -13,9 +15,6 @@ const { app, db } = createApp();
 
 const server = app.listen(PORT, () => {
   console.log(`Notes API listening on http://localhost:${PORT}`);
-  if (!process.env.JWT_SECRET) {
-    console.log('Warning: JWT_SECRET is not set — using the dev-only default secret.');
-  }
 });
 
 function shutdown() {

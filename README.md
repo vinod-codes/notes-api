@@ -2,7 +2,7 @@
 
 A Markdown notes API with JWT authentication — register, log in, and manage your own notes, with ownership enforced on every request.
 
-[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE) ![Node 22+](https://img.shields.io/badge/Node-22%2B-339933) ![Express](https://img.shields.io/badge/Express-4-000000) ![Tests: 6 passing](https://img.shields.io/badge/tests-6%20passing-brightgreen)
+[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE) ![Node 22+](https://img.shields.io/badge/Node-22%2B-339933) ![Express](https://img.shields.io/badge/Express-4-000000) ![Tests: 8 passing](https://img.shields.io/badge/tests-8%20passing-brightgreen)
 
 ```text
 $ curl -s -X POST http://localhost:3000/api/auth/register \
@@ -26,18 +26,18 @@ Requires **Node.js 22.5+** (for the built-in `node:sqlite`).
 
 ```bash
 npm install
-npm start          # listens on http://localhost:3000 (or $PORT)
+JWT_SECRET=$(openssl rand -hex 32) npm start   # listens on http://localhost:3000 (or $PORT)
 npm test           # runs the test suite
 ```
 
-The SQLite file `notes.db` is created next to `server.js` on first run. Set `JWT_SECRET` in the environment for anything beyond local development — the built-in default is for local use only, and the server prints a warning when it is in use.
+The SQLite file `notes.db` is created next to `server.js` on first run. `JWT_SECRET` must be set in the environment: without it the server refuses to start, because a built-in default secret would let anyone forge tokens. For a local-only run, `NODE_ENV=development npm start` falls back to a dev-only secret with a loud startup warning.
 
 ## Features
 
 | Feature | What it does |
 | ------- | ------------ |
 | `POST /api/auth/register` | `{ username, password }` → `201`; passwords hashed with bcrypt; duplicate username → `409` |
-| `POST /api/auth/login` | `{ username, password }` → `{ token }`; same generic `401` for unknown user and wrong password, so usernames cannot be probed |
+| `POST /api/auth/login` | `{ username, password }` → `{ token }`; same generic `401` for unknown user and wrong password, so usernames cannot be probed; 10 failed attempts per IP + username per 15 minutes → `429` |
 | `GET /api/notes` | Own notes, newest first, with `?q=` substring search, `?tag=` exact tag filter, `?page=` / `?limit=` pagination (limit capped at 50) |
 | `POST /api/notes` | Create (`201`); `GET`, `PUT`, `DELETE /api/notes/:id` (`204` on delete) |
 | Auth middleware | Every `/api/notes` route needs a valid `Bearer` token (`401` without one); ownership enforced in every query |
@@ -80,7 +80,7 @@ notes-api/
 ├── app.js            # auth, notes routes, validation, SQLite schema
 ├── server.js         # entry point: listen on $PORT, graceful shutdown
 ├── tests/
-│   └── api.test.js   # 6 end-to-end tests (in-memory DB, random port)
+│   └── api.test.js   # 8 end-to-end tests (in-memory DB, random port)
 ├── package.json
 └── package-lock.json
 ```
@@ -91,14 +91,14 @@ notes-api/
 npm test
 ```
 
-6 tests, all passing (verified 3 Dec 2026): register + login flow; unauthenticated request returns 401; full CRUD happy path; cross-user access returns 404 (no existence leak); search and pagination work; validation errors return 400. Tests use an in-memory database and a server on a random port.
+8 tests, all passing (verified 14 Dec 2026): register + login flow; unauthenticated request returns 401; full CRUD happy path; cross-user access returns 404 (no existence leak); search and pagination work; validation errors return 400; login is throttled with 429 after 10 failed attempts; the server refuses to start without `JWT_SECRET` outside development. Tests use an in-memory database and a server on a random port.
 
 ## Limits
 
 - Search is substring matching (`LIKE %q%`), not a full-text index. For a large note collection the next step would be SQLite FTS5; for a handful of notes, `LIKE` is the honest, explainable choice.
 - Tags live in a separate `note_tags` table so `?tag=` is an exact match instead of string-matching a JSON blob.
 - There is no token revocation (logout) or password reset — a token stays valid until it expires in 7 days. Refresh tokens would be the next step.
-- The JWT secret defaults to a dev-only value; the server warns on startup if `JWT_SECRET` is not set.
+- The server fails closed without `JWT_SECRET` (exit with an error); only an explicit `NODE_ENV=development`/`test` run uses a dev-only secret, with a loud warning. Login attempts are throttled per IP + username (10 failures per 15 minutes → 429), counted in memory, so a restart resets the counters.
 - Runs locally only — it is not deployed anywhere.
 
 ## Contributing

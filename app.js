@@ -73,6 +73,11 @@ const MAX_LIMIT = 50;
 
 function createDatabase(dbPath) {
   const db = new DatabaseSync(dbPath);
+  // SQLite does not enforce foreign keys unless asked, per connection.
+  // Without this pragma the REFERENCES clauses below are documentation
+  // only: ON DELETE CASCADE would never fire and a note could point at
+  // a user that does not exist.
+  db.exec('PRAGMA foreign_keys = ON;');
   db.exec(`
     CREATE TABLE IF NOT EXISTS users (
       id            INTEGER PRIMARY KEY AUTOINCREMENT,

@@ -267,6 +267,32 @@ test('login is throttled after 10 failed attempts', async () => {
   assert.equal(other.status, 401);
 });
 
+test('foreign keys are enforced: deleting a note cascades to its tags', async () => {
+  const token = await makeUser('irene');
+  const created = await req('/api/notes', {
+    method: 'POST',
+    token,
+    body: { title: 'Cascade check', body: 'x', tags: ['alpha', 'beta'] },
+  });
+  assert.equal(created.status, 201);
+  const id = created.body.id;
+
+  const db = globalThis.__db;
+  // The pragma must be on for this connection...
+  assert.equal(db.prepare('PRAGMA foreign_keys').get().foreign_keys, 1);
+  // ...so deleting the note row directly removes its tag rows too,
+  // without the manual tag cleanup the DELETE route also does.
+  db.prepare('DELETE FROM notes WHERE id = ?').run(id);
+  const orphans = db.prepare('SELECT COUNT(*) AS n FROM note_tags WHERE note_id = ?').get(id).n;
+  assert.equal(orphans, 0, 'tag rows must cascade-delete with their note');
+
+  // And a note cannot reference a user that does not exist.
+  assert.throws(
+    () => db.prepare("INSERT INTO notes (user_id, title, body) VALUES (99999, 'x', 'y')").run(),
+    /FOREIGN KEY/
+  );
+});
+
 test('server refuses to start without JWT_SECRET outside development', () => {
   const { spawnSync } = require('node:child_process');
   const path = require('node:path');

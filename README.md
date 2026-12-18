@@ -2,7 +2,7 @@
 
 A Markdown notes API with JWT authentication — register, log in, and manage your own notes, with ownership enforced on every request.
 
-[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE) ![Node 22+](https://img.shields.io/badge/Node-22%2B-339933) ![Express](https://img.shields.io/badge/Express-4-000000) ![Tests: 9 passing](https://img.shields.io/badge/tests-9%20passing-brightgreen)
+[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE) ![Node 22+](https://img.shields.io/badge/Node-22%2B-339933) ![Express](https://img.shields.io/badge/Express-4-000000) ![Tests: 10 passing](https://img.shields.io/badge/tests-10%20passing-brightgreen)
 
 ```text
 $ curl -s -X POST http://localhost:3000/api/auth/register \
@@ -80,7 +80,7 @@ notes-api/
 ├── app.js            # auth, notes routes, validation, SQLite schema
 ├── server.js         # entry point: listen on $PORT, graceful shutdown
 ├── tests/
-│   └── api.test.js   # 9 end-to-end tests (in-memory DB, random port)
+│   └── api.test.js   # 10 end-to-end tests (in-memory DB, random port)
 ├── package.json
 └── package-lock.json
 ```
@@ -91,7 +91,7 @@ notes-api/
 npm test
 ```
 
-9 tests, all passing (verified 15 Dec 2026): register + login flow; unauthenticated request returns 401; full CRUD happy path; cross-user access returns 404 (no existence leak); search and pagination work; validation errors return 400; login is throttled with 429 after 10 failed attempts; foreign keys are enforced (deleting a note cascades to its tags, and a note cannot reference a missing user); the server refuses to start without `JWT_SECRET` outside development. Tests use an in-memory database and a server on a random port.
+10 tests, all passing (verified 18 Dec 2026): register + login flow; unauthenticated request returns 401; full CRUD happy path; cross-user access returns 404 (no existence leak); search and pagination work; validation errors return 400; login is throttled with 429 after 10 failed attempts; foreign keys are enforced (deleting a note cascades to its tags, and a note cannot reference a missing user); the server refuses to start without `JWT_SECRET` outside development; passwords over bcrypt's 72-byte limit are rejected instead of being silently truncated. Tests use an in-memory database and a server on a random port.
 
 ## Limits
 

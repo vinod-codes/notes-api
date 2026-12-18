@@ -70,6 +70,11 @@ const MAX_TITLE_LENGTH = 200;
 const MAX_TAGS = 20;
 const MAX_TAG_LENGTH = 30;
 const MAX_LIMIT = 50;
+// bcrypt only uses the first 72 bytes of a password; anything longer is
+// silently truncated, so two different long passwords sharing a 72-byte
+// prefix would both log in. Reject over-long passwords at registration
+// instead of pretending the extra characters add security.
+const MAX_PASSWORD_BYTES = 72;
 
 function createDatabase(dbPath) {
   const db = new DatabaseSync(dbPath);
@@ -229,6 +234,9 @@ function createApp({ dbPath = 'notes.db' } = {}) {
     }
     if (typeof password !== 'string' || password.length < 6) {
       return res.status(400).json({ error: 'Password must be at least 6 characters.' });
+    }
+    if (Buffer.byteLength(password, 'utf8') > MAX_PASSWORD_BYTES) {
+      return res.status(400).json({ error: 'Password must be at most 72 bytes (bcrypt limit).' });
     }
     // Usernames are case-insensitive: store and look them up lowercased,
     // so "Alice" and "alice" are the same account.

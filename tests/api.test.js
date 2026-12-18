@@ -308,3 +308,23 @@ test('server refuses to start without JWT_SECRET outside development', () => {
   assert.match(result.stderr, /JWT_SECRET/, 'error message names the missing variable');
   assert.doesNotMatch(result.stdout, /started/);
 });
+
+test('passwords over the 72-byte bcrypt limit are rejected, exactly 72 bytes works', async () => {
+  const tooLong = await req('/api/auth/register', {
+    method: 'POST',
+    body: { username: 'longpw', password: 'a'.repeat(73) },
+  });
+  assert.equal(tooLong.status, 400);
+  assert.match(tooLong.body.error, /72 bytes/);
+  // Multi-byte characters count by bytes, not characters: 37 x 2-byte = 74.
+  const multibyte = await req('/api/auth/register', {
+    method: 'POST',
+    body: { username: 'longpw2', password: '\u00e9'.repeat(37) },
+  });
+  assert.equal(multibyte.status, 400);
+  const exact = await req('/api/auth/register', {
+    method: 'POST',
+    body: { username: 'exactpw', password: 'a'.repeat(72) },
+  });
+  assert.equal(exact.status, 201);
+});

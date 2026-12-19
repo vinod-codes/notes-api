@@ -329,9 +329,11 @@ function createApp({ dbPath = 'notes.db' } = {}) {
       where.push("(n.title LIKE ? ESCAPE '\\' OR n.body LIKE ? ESCAPE '\\')");
       params.push(pattern, pattern);
     }
-    // Exact tag match via the note_tags table.
+    // Exact tag match via the note_tags table. Case-insensitive, like
+    // the substring search above: a note tagged "Work" is found by
+    // ?tag=work instead of silently returning an empty list.
     if (typeof req.query.tag === 'string' && req.query.tag.trim() !== '') {
-      where.push('EXISTS (SELECT 1 FROM note_tags t WHERE t.note_id = n.id AND t.tag = ?)');
+      where.push('EXISTS (SELECT 1 FROM note_tags t WHERE t.note_id = n.id AND t.tag = ? COLLATE NOCASE)');
       params.push(req.query.tag.trim());
     }
 

@@ -328,3 +328,19 @@ test('passwords over the 72-byte bcrypt limit are rejected, exactly 72 bytes wor
   });
   assert.equal(exact.status, 201);
 });
+
+test('tag filter ignores letter case', async () => {
+  const token = await makeUser('tagcase');
+  const created = await req('/api/notes', {
+    method: 'POST',
+    token,
+    body: { title: 'Tagged note', body: 'x', tags: ['Work'] },
+  });
+  assert.equal(created.status, 201);
+  const lower = await req('/api/notes?tag=work', { token });
+  assert.equal(lower.status, 200);
+  assert.equal(lower.body.total, 1);
+  assert.equal(lower.body.notes[0].id, created.body.id);
+  const other = await req('/api/notes?tag=personal', { token });
+  assert.equal(other.body.total, 0);
+});

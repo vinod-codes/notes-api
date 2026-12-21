@@ -344,3 +344,15 @@ test('tag filter ignores letter case', async () => {
   const other = await req('/api/notes?tag=personal', { token });
   assert.equal(other.body.total, 0);
 });
+
+test('tags differing only by letter case are stored once', async () => {
+  const token = await makeUser('tagdup');
+  const created = await req('/api/notes', {
+    method: 'POST',
+    token,
+    body: { title: 'Tagged note', body: 'x', tags: ['Work', 'work', ' WORK ', 'personal'] },
+  });
+  assert.equal(created.status, 201);
+  // First spelling wins; the case variants are the same tag.
+  assert.deepEqual(created.body.tags, ['Work', 'personal']);
+});

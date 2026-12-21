@@ -151,7 +151,17 @@ function createApp({ dbPath = 'notes.db' } = {}) {
   function setTags(noteId, tags) {
     db.prepare('DELETE FROM note_tags WHERE note_id = ?').run(noteId);
     const insert = db.prepare('INSERT INTO note_tags (note_id, tag) VALUES (?, ?)');
-    for (const tag of [...new Set(tags.map((t) => t.trim()))]) insert.run(noteId, tag);
+    // De-duplicate case-insensitively (keeping the first spelling):
+    // the tag filter ignores letter case, so "Work" and "work" are the
+    // same tag and must not both be stored and listed.
+    const seen = new Set();
+    for (const raw of tags) {
+      const tag = raw.trim();
+      const key = tag.toLowerCase();
+      if (seen.has(key)) continue;
+      seen.add(key);
+      insert.run(noteId, tag);
+    }
   }
 
   /** Shape of a note as returned by the API. */

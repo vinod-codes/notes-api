@@ -356,3 +356,20 @@ test('tags differing only by letter case are stored once', async () => {
   // First spelling wins; the case variants are the same tag.
   assert.deepEqual(created.body.tags, ['Work', 'personal']);
 });
+
+test('Bearer auth scheme is case-insensitive', async () => {
+  const token = await makeUser('bearercase');
+  // HTTP auth schemes are case-insensitive; clients sending a lowercase
+  // scheme (or extra spaces) must not be locked out with a 401.
+  for (const header of [`bearer ${token}`, `BEARER  ${token}`]) {
+    const res = await fetch(`${baseUrl}/api/notes`, {
+      headers: { Authorization: header },
+    });
+    assert.equal(res.status, 200, `Authorization: ${header.split(' ')[0]} should be accepted`);
+  }
+  // A different scheme is still rejected.
+  const wrong = await fetch(`${baseUrl}/api/notes`, {
+    headers: { Authorization: `Basic ${token}` },
+  });
+  assert.equal(wrong.status, 401);
+});

@@ -221,7 +221,11 @@ function createApp({ dbPath = 'notes.db' } = {}) {
    */
   function requireAuth(req, res, next) {
     const header = req.get('authorization') || '';
-    const token = header.startsWith('Bearer ') ? header.slice(7) : null;
+    // HTTP auth schemes are case-insensitive, so "bearer <token>" from a
+    // client is the same scheme as "Bearer <token>"; extra spaces
+    // between the scheme and the token are tolerated too.
+    const match = /^Bearer\s+(\S+)$/i.exec(header.trim());
+    const token = match ? match[1] : null;
     if (!token) return res.status(401).json({ error: 'Missing Authorization header. Send "Bearer <token>".' });
     try {
       const payload = jwt.verify(token, secret);

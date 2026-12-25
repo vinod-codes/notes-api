@@ -373,3 +373,25 @@ test('Bearer auth scheme is case-insensitive', async () => {
   });
   assert.equal(wrong.status, 401);
 });
+
+test('username length is checked after trimming stray spaces', async () => {
+  // A valid 30-character name pasted with surrounding spaces must register
+  // (the stored name is trimmed); 31 trimmed characters still fail.
+  const name30 = 'u'.repeat(30);
+  const created = await req('/api/auth/register', {
+    method: 'POST',
+    body: { username: `  ${name30}  `, password: 'secret123' },
+  });
+  assert.equal(created.status, 201);
+  assert.equal(created.body.username, name30);
+  const login = await req('/api/auth/login', {
+    method: 'POST',
+    body: { username: name30, password: 'secret123' },
+  });
+  assert.equal(login.status, 200);
+  const tooLong = await req('/api/auth/register', {
+    method: 'POST',
+    body: { username: ` ${'v'.repeat(31)} `, password: 'secret123' },
+  });
+  assert.equal(tooLong.status, 400);
+});

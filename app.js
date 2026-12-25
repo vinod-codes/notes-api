@@ -243,7 +243,10 @@ function createApp({ dbPath = 'notes.db' } = {}) {
   /** POST /api/auth/register — { username, password } -> 201 { id, username }. */
   app.post('/api/auth/register', (req, res) => {
     const { username, password } = req.body ?? {};
-    if (typeof username !== 'string' || username.trim().length < 3 || username.length > 30) {
+    // Length is checked on the trimmed name that will actually be stored,
+    // so stray spaces around a pasted username do not push a valid
+    // 30-character name over the limit (login already trims).
+    if (typeof username !== 'string' || username.trim().length < 3 || username.trim().length > 30) {
       return res.status(400).json({ error: 'Username must be 3-30 characters.' });
     }
     if (typeof password !== 'string' || password.length < 6) {

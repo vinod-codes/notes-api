@@ -119,7 +119,9 @@ function validTags(tags) {
   return (
     Array.isArray(tags) &&
     tags.length <= MAX_TAGS &&
-    tags.every((t) => typeof t === 'string' && t.trim().length > 0 && t.length <= MAX_TAG_LENGTH)
+    // Length is checked on the trimmed tag that will be stored, so a
+    // pasted tag with stray spaces is not rejected for its padding.
+    tags.every((t) => typeof t === 'string' && t.trim().length > 0 && t.trim().length <= MAX_TAG_LENGTH)
   );
 }
 
@@ -306,7 +308,9 @@ function createApp({ dbPath = 'notes.db' } = {}) {
   /** POST /api/notes — create a note. 201 with the created note. */
   app.post('/api/notes', requireAuth, (req, res) => {
     const { title, body = '', tags = [] } = req.body ?? {};
-    if (typeof title !== 'string' || title.trim().length === 0 || title.length > MAX_TITLE_LENGTH) {
+    // Title length is checked after trimming (the stored title is
+    // trimmed), like usernames: padding must not push a valid title out.
+    if (typeof title !== 'string' || title.trim().length === 0 || title.trim().length > MAX_TITLE_LENGTH) {
       return res.status(400).json({ error: 'Title is required, max 200 characters.' });
     }
     if (typeof body !== 'string') {
@@ -387,7 +391,7 @@ function createApp({ dbPath = 'notes.db' } = {}) {
     if (!note) return res.status(404).json({ error: `No note found with id ${req.params.id}.` });
 
     const { title, body, tags } = req.body ?? {};
-    if (title !== undefined && (typeof title !== 'string' || title.trim().length === 0 || title.length > MAX_TITLE_LENGTH)) {
+    if (title !== undefined && (typeof title !== 'string' || title.trim().length === 0 || title.trim().length > MAX_TITLE_LENGTH)) {
       return res.status(400).json({ error: 'Title must be a non-empty string, max 200 characters.' });
     }
     if (body !== undefined && typeof body !== 'string') {

@@ -395,3 +395,26 @@ test('username length is checked after trimming stray spaces', async () => {
   });
   assert.equal(tooLong.status, 400);
 });
+
+test('title and tag lengths are checked after trimming stray spaces', async () => {
+  const token = await makeUser('trimlen');
+  const title200 = 't'.repeat(200);
+  const tag30 = 'g'.repeat(30);
+  const created = await req('/api/notes', {
+    method: 'POST',
+    token,
+    body: { title: `  ${title200}  `, body: 'x', tags: [` ${tag30} `] },
+  });
+  assert.equal(created.status, 201);
+  assert.equal(created.body.title, title200);
+  assert.deepEqual(created.body.tags, [tag30]);
+  // Genuinely over-long values still fail, padding or not.
+  const longTitle = await req('/api/notes', {
+    method: 'POST', token, body: { title: ` ${'t'.repeat(201)} `, body: 'x' },
+  });
+  assert.equal(longTitle.status, 400);
+  const longTag = await req('/api/notes', {
+    method: 'POST', token, body: { title: 'Ok', body: 'x', tags: [` ${'g'.repeat(31)} `] },
+  });
+  assert.equal(longTag.status, 400);
+});

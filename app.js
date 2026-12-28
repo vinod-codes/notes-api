@@ -391,6 +391,12 @@ function createApp({ dbPath = 'notes.db' } = {}) {
     if (!note) return res.status(404).json({ error: `No note found with id ${req.params.id}.` });
 
     const { title, body, tags } = req.body ?? {};
+    // An update with no fields is a client mistake, not an edit: without
+    // this check it would still bump updated_at, making the note look
+    // freshly edited when nothing changed.
+    if (title === undefined && body === undefined && tags === undefined) {
+      return res.status(400).json({ error: 'Nothing to update: send title, body and/or tags.' });
+    }
     if (title !== undefined && (typeof title !== 'string' || title.trim().length === 0 || title.trim().length > MAX_TITLE_LENGTH)) {
       return res.status(400).json({ error: 'Title must be a non-empty string, max 200 characters.' });
     }

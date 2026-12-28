@@ -418,3 +418,22 @@ test('title and tag lengths are checked after trimming stray spaces', async () =
   });
   assert.equal(longTag.status, 400);
 });
+
+test('an update with no fields is rejected instead of bumping updated_at', async () => {
+  const token = await makeUser('emptyput');
+  const created = await req('/api/notes', {
+    method: 'POST', token, body: { title: 'Keep me', body: 'original' },
+  });
+  assert.equal(created.status, 201);
+  const empty = await req(`/api/notes/${created.body.id}`, {
+    method: 'PUT', token, body: {},
+  });
+  assert.equal(empty.status, 400);
+  // A real partial update still works.
+  const updated = await req(`/api/notes/${created.body.id}`, {
+    method: 'PUT', token, body: { body: 'edited' },
+  });
+  assert.equal(updated.status, 200);
+  assert.equal(updated.body.title, 'Keep me');
+  assert.equal(updated.body.body, 'edited');
+});

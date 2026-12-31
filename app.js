@@ -294,7 +294,12 @@ function createApp({ dbPath = 'notes.db' } = {}) {
     // user exists, against DUMMY_HASH when not — so both cases take the
     // same time and return the same generic message. Neither the reply
     // nor its timing reveals whether the username is registered.
-    const passwordOk = bcrypt.compareSync(password, user ? user.password_hash : DUMMY_HASH);
+    // Registration rejects passwords over 72 bytes, but login must too:
+    // bcrypt ignores everything past byte 72, so without this check a
+    // 72-byte password plus any extra characters would still log in.
+    // The comparison still runs first so timing stays uniform.
+    const comparedOk = bcrypt.compareSync(password, user ? user.password_hash : DUMMY_HASH);
+    const passwordOk = comparedOk && Buffer.byteLength(password, 'utf8') <= MAX_PASSWORD_BYTES;
     if (!user || !passwordOk) {
       recordLoginFailure(key);
       return res.status(401).json({ error: 'Invalid username or password.' });

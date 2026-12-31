@@ -437,3 +437,21 @@ test('an update with no fields is rejected instead of bumping updated_at', async
   assert.equal(updated.body.title, 'Keep me');
   assert.equal(updated.body.body, 'edited');
 });
+
+test('login rejects extra characters past the 72-byte password limit', async () => {
+  // bcrypt ignores everything past byte 72: without an explicit check,
+  // the real 72-byte password plus any suffix would still log in.
+  const password72 = 'p'.repeat(72);
+  const reg = await req('/api/auth/register', {
+    method: 'POST', body: { username: 'longpass', password: password72 },
+  });
+  assert.equal(reg.status, 201);
+  const exact = await req('/api/auth/login', {
+    method: 'POST', body: { username: 'longpass', password: password72 },
+  });
+  assert.equal(exact.status, 200);
+  const withSuffix = await req('/api/auth/login', {
+    method: 'POST', body: { username: 'longpass', password: `${password72}extra` },
+  });
+  assert.equal(withSuffix.status, 401);
+});

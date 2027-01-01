@@ -439,6 +439,11 @@ function createApp({ dbPath = 'notes.db' } = {}) {
     if (err.type === 'entity.parse.failed') {
       return res.status(400).json({ error: 'Invalid JSON in request body.' });
     }
+    // express.json() also rejects bodies over its size limit; that is
+    // the client's mistake (413), not a server fault (500).
+    if (err.type === 'entity.too.large') {
+      return res.status(413).json({ error: 'Request body too large.' });
+    }
     console.error(err);
     return res.status(500).json({ error: 'Internal server error.' });
   });

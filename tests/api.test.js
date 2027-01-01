@@ -455,3 +455,19 @@ test('login rejects extra characters past the 72-byte password limit', async () 
   });
   assert.equal(withSuffix.status, 401);
 });
+
+test('an oversize request body returns 413, not 500', async () => {
+  // express.json() rejects bodies over its size limit with
+  // entity.too.large; that used to fall through to the generic 500
+  // handler even though the client sent the bad request.
+  const token = await makeUser('bigbody');
+  const res = await req('/api/notes', {
+    method: 'POST', token, body: { title: 'Too big', body: 'x'.repeat(150_000) },
+  });
+  assert.equal(res.status, 413);
+  // A normal note still works afterwards.
+  const ok = await req('/api/notes', {
+    method: 'POST', token, body: { title: 'Normal size', body: 'hello' },
+  });
+  assert.equal(ok.status, 201);
+});
